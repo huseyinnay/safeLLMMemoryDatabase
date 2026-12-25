@@ -172,12 +172,25 @@ func (s *Service) enqueueExtraction(userID, userMessage string) {
 		ctx, cancel := context.WithTimeout(context.Background(), s.extractionTimeout)
 		defer cancel()
 
-		facts, err := ExtractFacts(ctx, s.llm, userMessage)
+		existing, _ := s.store.ListMemories(ctx, userID, 50)
+		validExisting := make(map[int64]bool, len(existing))
+		for _, m := range existing {
+			validExisting[m.ID] = true
+		}
+
+		facts, err := ExtractFacts(ctx, s.llm, userMessage, existing)
 		if err != nil || len(facts) == 0 {
 			return
 		}
 		for _, f := range facts {
-			_, _ = s.store.UpsertMemory(ctx, userID, f.Category, f.Fact)
+			newID, err := s.store.UpsertMemory(ctx, userID, f.Category, f.Fact)
+			if err != nil {
+				continue
+			}
+			// If this fact supersedes a conflicting existing memory belonging strictly to this user, remove the old one.
+			if f.ReplacesID > 0 && validExisting[f.ReplacesID] && f.ReplacesID != newID {
+				_, _ = s.store.DeleteMemory(ctx, userID, f.ReplacesID)
+			}
 		}
 	}()
 }

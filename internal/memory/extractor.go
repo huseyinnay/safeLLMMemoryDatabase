@@ -3,25 +3,47 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"safellm-memory/internal/safellm"
+	"safellm-memory/internal/store"
 )
 
 // ExtractedFact represents a single durable personal fact extracted from a user message.
+// ReplacesID is set when the new fact contradicts or updates an existing memory row.
 type ExtractedFact struct {
-	Fact     string `json:"fact"`
-	Category string `json:"category"`
+	Fact       string `json:"fact"`
+	Category   string `json:"category"`
+	ReplacesID int64  `json:"replaces_id,omitempty"`
 }
 
 const extractionSystemPrompt = `Sen bir kişi hafızası çıkarım motorusun.
-Görevin, kullanıcının mesajında AÇIKÇA belirttiği kalıcı kişisel bilgileri (isim, meslek, yaşadığı yer, tercihler, hobiler, hedefler, kullandığı teknolojiler, ekip/proje bilgisi vb.) kısa ve tekil gerçekler halinde çıkarmaktır.
+Görevin, kullanıcının mesajında AÇIKÇA belirttiği TÜM kalıcı kişisel bilgileri (isim, yaşadığı şehir/ülke, meslek, kullandığı teknolojiler, tercihler, hobiler, hedefler vb.) ayrı ayrı kısa gerçekler halinde çıkarmaktır.
 
 Kurallar:
-1. Yalnızca geçerli bir JSON dizisi döndür: [{"fact": "...", "category": "profile|preference|work|goal|general"}]
-2. Mesaj sadece bir soruysa veya kalıcı kişisel bilgi içermiyorsa kesinlikle boş dizi döndür: []
-3. Varsayım yapma, uydurma, yorum veya açıklama ekleme. Sadece JSON döndür.
-4. Her "fact" kısa (en fazla 160 karakter), net ve üçüncü tekil şahıs veya doğrudan bilgi formatında olsun.`
+1. Yalnızca geçerli bir JSON dizisi döndür: [{"fact":"...","category":"profile|preference|work|goal|general","replaces_id":0}]
+2. Tek cümlede birden fazla bilgi varsa HER BİRİNİ ayrı nesne olarak çıkar.
+3. Yeni bilgi mevcut hafızadaki bir kayıtla çelişiyorsa veya onu güncelliyorsa, o kaydın id değerini "replaces_id" alanına yaz; çelişki yoksa "replaces_id" alanını yazma veya 0 yap.
+4. Mesaj sadece bir soruysa, selamlaşmaysa veya kalıcı kişisel bilgi içermiyorsa boş dizi döndür: []
+5. Varsayım yapma, uydurma, yorum veya açıklama ekleme. Sadece JSON dizisi döndür.
+
+Örnek 1 (çoklu bilgi):
+Kullanıcı mesajı: "Merhaba, benim adım Ali. İstanbul'da Go backend geliştirici olarak çalışıyorum ve filtre kahve seviyorum."
+Çıktı:
+[{"fact":"Adı Ali","category":"profile"},{"fact":"İstanbul'da yaşıyor","category":"profile"},{"fact":"Go backend geliştiricisi","category":"work"},{"fact":"Filtre kahve seviyor","category":"preference"}]
+
+Örnek 2 (çelişen bilgi güncellemesi):
+Mevcut hafıza:
+- [id=12] İstanbul'da yaşıyor
+Kullanıcı mesajı: "Artık İzmir'de yaşıyorum."
+Çıktı:
+[{"fact":"İzmir'de yaşıyor","category":"profile","replaces_id":12}]
+
+Örnek 3 (kişisel bilgi yok):
+Kullanıcı mesajı: "PostgreSQL'de index nasıl çalışır?"
+Çıktı:
+[]`
 
 var allowedCategories = map[string]bool{
 	"profile":    true,
@@ -31,15 +53,36 @@ var allowedCategories = map[string]bool{
 	"general":    true,
 }
 
-// ExtractFacts asks safeLLm to extract durable personal facts from the user's message.
-func ExtractFacts(ctx context.Context, llm safellm.Client, userMessage string) ([]ExtractedFact, error) {
+var ignoredFacts = map[string]bool{
+	"merhaba": true,
+	"selam":   true,
+	"teşekkür": true,
+	"teşekkürler": true,
+	"hello":   true,
+	"hi":      true,
+}
+
+// ExtractFacts asks safeLLm to extract durable personal facts from the user's message,
+// optionally identifying existing memory IDs that are superseded by conflicting updates.
+func ExtractFacts(ctx context.Context, llm safellm.Client, userMessage string, existing []store.Memory) ([]ExtractedFact, error) {
+	var userPrompt strings.Builder
+	if len(existing) > 0 {
+		userPrompt.WriteString("Mevcut hafıza:\n")
+		for _, m := range existing {
+			fmt.Fprintf(&userPrompt, "- [id=%d] %s\n", m.ID, m.Fact)
+		}
+		userPrompt.WriteByte('\n')
+	}
+	userPrompt.WriteString("Kullanıcı mesajı: ")
+	userPrompt.WriteString(userMessage)
+
 	resp, err := llm.Chat(ctx, safellm.ChatRequest{
 		Messages: []safellm.Message{
 			{Role: "system", Content: extractionSystemPrompt},
-			{Role: "user", Content: userMessage},
+			{Role: "user", Content: userPrompt.String()},
 		},
 		Temperature: 0.0,
-		MaxTokens:   256,
+		MaxTokens:   512,
 		Stream:      false,
 	})
 	if err != nil {
@@ -95,6 +138,9 @@ func ParseExtractedFacts(raw string) []ExtractedFact {
 			continue
 		}
 		normKey := strings.ToLower(fact)
+		if ignoredFacts[normKey] {
+			continue
+		}
 		if _, dup := seen[normKey]; dup {
 			continue
 		}
@@ -104,11 +150,16 @@ func ParseExtractedFacts(raw string) []ExtractedFact {
 		if !allowedCategories[cat] {
 			cat = "general"
 		}
+		replacesID := item.ReplacesID
+		if replacesID < 0 {
+			replacesID = 0
+		}
 		out = append(out, ExtractedFact{
-			Fact:     fact,
-			Category: cat,
+			Fact:       fact,
+			Category:   cat,
+			ReplacesID: replacesID,
 		})
-		if len(out) >= 10 {
+		if len(out) >= 12 {
 			break
 		}
 	}

@@ -100,10 +100,16 @@ func (f *fakeLLM) Chat(_ context.Context, req safellm.ChatRequest) (*safellm.Cha
 	user := req.Messages[1].Content
 
 	if strings.Contains(sys, "kişi hafızası çıkarım motorusun") {
+		if strings.Contains(user, "İzmir") {
+			return &safellm.ChatResponse{
+				Model:   "local-gguf",
+				Content: `[{"fact":"İzmir'de yaşıyor","category":"profile","replaces_id":2}]`,
+			}, nil
+		}
 		if strings.Contains(user, "Ali") {
 			return &safellm.ChatResponse{
 				Model:   "local-gguf",
-				Content: "```json\n[{\"fact\":\"Kullanıcının adı Ali\",\"category\":\"profile\"},{\"fact\":\"Go geliştiricisi\",\"category\":\"work\"}]\n```",
+				Content: "```json\n[{\"fact\":\"Adı Ali\",\"category\":\"profile\"},{\"fact\":\"İstanbul'da yaşıyor\",\"category\":\"profile\"},{\"fact\":\"Go geliştiricisi\",\"category\":\"work\"}]\n```",
 			}, nil
 		}
 		return &safellm.ChatResponse{Model: "local-gguf", Content: "[]"}, nil
@@ -159,8 +165,8 @@ func TestAskBackgroundExtractionAndUserIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListMemories failed: %v", err)
 	}
-	if len(aliceMems) != 2 {
-		t.Fatalf("expected 2 extracted memories for alice, got %d", len(aliceMems))
+	if len(aliceMems) != 3 {
+		t.Fatalf("expected 3 extracted memories for alice, got %d", len(aliceMems))
 	}
 
 	// Bob MUST NOT see Alice's memories
@@ -175,7 +181,7 @@ func TestAskBackgroundExtractionAndUserIsolation(t *testing.T) {
 		t.Fatalf("expected 0 memories for bob (strict isolation), got %d", bobResp.MemoriesUsed)
 	}
 
-	// Alice's second question SHOULD include her 2 memories
+	// Alice's second question SHOULD include her 3 memories
 	aliceResp2, err := svc.Ask(ctx, AskRequest{
 		UserID:   "alice",
 		Question: "Hangi dili kullanıyorum?",
@@ -183,7 +189,36 @@ func TestAskBackgroundExtractionAndUserIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Ask for alice failed: %v", err)
 	}
-	if aliceResp2.MemoriesUsed != 2 {
-		t.Fatalf("expected 2 memories for alice, got %d", aliceResp2.MemoriesUsed)
+	if aliceResp2.MemoriesUsed != 3 {
+		t.Fatalf("expected 3 memories for alice, got %d", aliceResp2.MemoriesUsed)
+	}
+
+	// Conflicting update: Alice moves to İzmir -> should replace İstanbul (id=2)
+	if _, err := svc.Ask(ctx, AskRequest{
+		UserID:   "alice",
+		Question: "Artık İzmir'de yaşıyorum.",
+	}); err != nil {
+		t.Fatalf("conflict update Ask failed: %v", err)
+	}
+	svc.WaitBackground(waitCtx)
+
+	updatedMems, err := svc.ListMemories(ctx, "alice", 20)
+	if err != nil {
+		t.Fatalf("ListMemories after update failed: %v", err)
+	}
+	if len(updatedMems) != 3 {
+		t.Fatalf("expected 3 memories after conflict replacement, got %d: %+v", len(updatedMems), updatedMems)
+	}
+	var sawIzmir, sawIstanbul bool
+	for _, m := range updatedMems {
+		if strings.Contains(m.Fact, "İzmir") {
+			sawIzmir = true
+		}
+		if strings.Contains(m.Fact, "İstanbul") {
+			sawIstanbul = true
+		}
+	}
+	if !sawIzmir || sawIstanbul {
+		t.Fatalf("expected İzmir to replace İstanbul, got: %+v", updatedMems)
 	}
 }
