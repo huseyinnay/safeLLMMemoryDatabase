@@ -1,0 +1,7 @@
+# Secrets and runtime sockets (never commit)
+secrets/
+run/
+*.token
+*.key
+*.sock
+/memoryd

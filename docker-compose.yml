@@ -1,0 +1,94 @@
+# safeLLMMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Hafıza Servisi + PostgreSQL/pgvector
+# - Tüm konteynerler yalnızca `internal: true` (dış ağa kapalı, default route yok) ağda çalışır.
+# - Hosta hiçbir TCP portu açılmaz (ne PostgreSQL ne Go servisi).
+# - Go servisi safeLLm'e Unix Domain Socket (/home/admin/Masaüstü/safeLLm/run/api/api.sock) üzerinden bağlanır.
+# - Dış istemciler Go servisine ./run/api/memory.sock üzerinden (Bearer token ile) erişir.
+#
+# Başlatmak için:
+#   ./up.sh
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: safellm-memory-postgres
+    networks:
+      - memory_internal
+    # Hosta kesinlikle port açılmaz (no ports:)
+    environment:
+      POSTGRES_USER: "${DB_USER:-memory_user}"
+      POSTGRES_DB: "${DB_NAME:-memory_db}"
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --data-checksums"
+    secrets:
+      - db_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-memory_user} -d ${DB_NAME:-memory_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  memory-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: safellm-memory-service:latest
+    container_name: safellm-memory-service
+    user: "${MEMORY_UID:-65532}:${MEMORY_GID:-65532}"
+    networks:
+      - memory_internal
+    # Hosta kesinlikle port açılmaz; yalnızca ./run/api/memory.sock üzerinden erişilir.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - db_password
+      - memory_enc_key
+      - memory_api_token
+      - safellm_api_token
+    volumes:
+      - /home/admin/Masaüstü/safeLLm/run/api:/run/safellm-api
+      - ./run/api:/run/memory-api
+    command:
+      - --listen=unix:///run/memory-api/memory.sock
+      - --api-token-file=/run/secrets/memory_api_token
+      - --enc-key-file=/run/secrets/memory_enc_key
+      - --safellm-socket=/run/safellm-api/api.sock
+      - --safellm-token-file=/run/secrets/safellm_api_token
+      - --db-host=postgres
+      - --db-port=5432
+      - --db-user=${DB_USER:-memory_user}
+      - --db-name=${DB_NAME:-memory_db}
+      - --db-password-file=/run/secrets/db_password
+      - --require-zero-egress=true
+    restart: unless-stopped
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  memory_enc_key:
+    file: ./secrets/memory_enc.key
+  memory_api_token:
+    file: ./secrets/memory_api.token
+  safellm_api_token:
+    file: /home/admin/Masaüstü/safeLLm/deploy/api.token
+
+networks:
+  memory_internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
+    driver: local
