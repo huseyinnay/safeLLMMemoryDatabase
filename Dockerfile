@@ -1,12 +1,10 @@
 # syntax=docker/dockerfile:1
-# safeLLMMemoryDatabase — Statik, shell'siz (FROM scratch) Zero-Egress Go Hafıza Servisi
+# safeLLMMemoryDatabase — Sıfır üçüncü parti bağımlılıklı, statik, shell'siz (FROM scratch) Zero-Egress Go Hafıza Servisi
 
 FROM golang:1.23-bookworm AS builder
 WORKDIR /src
 
-COPY go.mod go.sum ./
-RUN go mod download
-
+COPY go.mod ./
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 

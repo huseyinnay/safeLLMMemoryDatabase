@@ -145,4 +145,18 @@ func TestHTTPEndpointsAndAuth(t *testing.T) {
 	if delResp.Deleted != 1 {
 		t.Fatalf("expected deleted=1, got %d", delResp.Deleted)
 	}
+
+	// 5. POST /v1/users/user1/extract (used by chat history service)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/users/user1/extract", bytes.NewBufferString(`{"message":"Ankara'da yaşıyorum."}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST extract expected 202, got %d: %s", rec.Code, rec.Body.String())
+	}
+	svc.WaitBackground(waitCtx)
+	mems, _ := svc.ListMemories(context.Background(), "user1", 10)
+	if len(mems) != 1 {
+		t.Fatalf("expected 1 memory after /extract, got %d", len(mems))
+	}
 }

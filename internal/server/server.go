@@ -57,6 +57,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /v1/health", s.withGuards(s.handleHealth))
 	mux.HandleFunc("POST /v1/ask", s.withGuards(s.handleAsk))
 	mux.HandleFunc("GET /v1/users/{id}/memories", s.withGuards(s.handleListMemories))
+	mux.HandleFunc("POST /v1/users/{id}/extract", s.withGuards(s.handleExtract))
 	mux.HandleFunc("DELETE /v1/users/{id}/memories", s.withGuards(s.handleDeleteUserMemories))
 	mux.HandleFunc("DELETE /v1/users/{id}/memories/{memory_id}", s.withGuards(s.handleDeleteMemory))
 
@@ -200,6 +201,36 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleExtract(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("id")
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxRequestSize)
+	defer r.Body.Close()
+
+	payload, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request payload invalid or exceeds size limit")
+		return
+	}
+	defer crypto.Wipe(payload)
+
+	var body struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(payload, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "request body must be valid JSON")
+		return
+	}
+	if err := s.cfg.Service.TriggerExtract(userID, body.Message); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":  "accepted",
+		"user_id": userID,
+	})
 }
 
 func (s *Server) handleListMemories(w http.ResponseWriter, r *http.Request) {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"safellm-memory/internal/crypto"
 	"safellm-memory/internal/embed"
 	"safellm-memory/internal/netguard"
+	"safellm-memory/internal/pgwire"
 )
 
 // Memory represents a decrypted persistent fact belonging strictly to a single user.
@@ -34,9 +34,10 @@ type Store interface {
 	Close()
 }
 
-// PostgresStore stores AES-256-GCM encrypted user memories with pgvector embeddings.
+// PostgresStore stores AES-256-GCM encrypted user memories with pgvector embeddings
+// using the stdlib-only pgwire client (zero third-party Go dependencies).
 type PostgresStore struct {
-	pool   *pgxpool.Pool
+	pool   *pgwire.Pool
 	cipher *crypto.Cipher
 }
 
@@ -46,17 +47,14 @@ func NewPostgresStore(ctx context.Context, dsn string, c *crypto.Cipher) (*Postg
 	if c == nil {
 		return nil, errors.New("store: cipher is required")
 	}
-	cfg, err := pgxpool.ParseConfig(dsn)
+	cfg, err := pgwire.ParseDSN(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: invalid database DSN: %w", err)
 	}
 	cfg.MaxConns = 16
-	cfg.MinConns = 2
-	cfg.MaxConnLifetime = 30 * time.Minute
-	cfg.MaxConnIdleTime = 5 * time.Minute
-	cfg.ConnConfig.DialFunc = netguard.PrivateOnlyDialContext
+	cfg.DialFunc = netguard.PrivateOnlyDialContext
 
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, err := pgwire.NewPool(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("store: pool creation failed: %w", err)
 	}
@@ -64,10 +62,6 @@ func NewPostgresStore(ctx context.Context, dsn string, c *crypto.Cipher) (*Postg
 	s := &PostgresStore{
 		pool:   pool,
 		cipher: c,
-	}
-	if err := s.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("store: database ping failed: %w", err)
 	}
 	if err := s.EnsureSchema(ctx); err != nil {
 		pool.Close()
@@ -100,19 +94,12 @@ CREATE INDEX IF NOT EXISTS idx_user_memories_user_updated
 CREATE INDEX IF NOT EXISTS idx_user_memories_embedding_hnsw
     ON user_memories USING hnsw (embedding vector_cosine_ops);
 `
-	_, err := s.pool.Exec(ctx, ddl)
+	_, err := s.pool.ExecSimple(ctx, ddl)
 	return err
 }
 
-// Ping verifies PostgreSQL connectivity.
-func (s *PostgresStore) Ping(ctx context.Context) error {
-	return s.pool.Ping(ctx)
-}
-
-// Close closes the underlying connection pool.
-func (s *PostgresStore) Close() {
-	s.pool.Close()
-}
+func (s *PostgresStore) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+func (s *PostgresStore) Close()                         { s.pool.Close() }
 
 // UpsertMemory encrypts a user fact with AES-256-GCM (AAD = userID), computes a local
 // 256-dim vector embedding and per-user HMAC hash, and upserts it into user_memories.
@@ -146,10 +133,13 @@ DO UPDATE SET
     updated_at = NOW()
 RETURNING id
 `
-	var id int64
-	err = s.pool.QueryRow(ctx, q, userID, factHash, category, ct, nonce, vecLit).Scan(&id)
+	row, err := s.pool.QueryRow(ctx, q, userID, factHash, category, ct, nonce, vecLit)
 	if err != nil {
 		return 0, fmt.Errorf("store: upsert memory failed: %w", err)
+	}
+	id, err := strconv.ParseInt(string(row[0]), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("store: parse returned id failed: %w", err)
 	}
 	return id, nil
 }
@@ -180,38 +170,7 @@ LIMIT $3
 	if err != nil {
 		return nil, fmt.Errorf("store: search memories failed: %w", err)
 	}
-	defer rows.Close()
-
-	var result []Memory
-	for rows.Next() {
-		var (
-			id        int64
-			category  string
-			ct        []byte
-			nonce     []byte
-			createdAt time.Time
-			updatedAt time.Time
-		)
-		if err := rows.Scan(&id, &category, &ct, &nonce, &createdAt, &updatedAt); err != nil {
-			return nil, fmt.Errorf("store: scan memory row failed: %w", err)
-		}
-		fact, err := s.cipher.Decrypt(userID, ct, nonce)
-		if err != nil {
-			return nil, fmt.Errorf("store: decrypt memory id=%d failed: %w", id, err)
-		}
-		result = append(result, Memory{
-			ID:        id,
-			UserID:    userID,
-			Category:  category,
-			Fact:      fact,
-			CreatedAt: createdAt,
-			UpdatedAt: updatedAt,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: iterate memories failed: %w", err)
-	}
-	return result, nil
+	return s.decodeRows(userID, rows)
 }
 
 // ListMemories returns all decrypted memories for userID ordered by most recently updated.
@@ -237,20 +196,35 @@ LIMIT $2
 	if err != nil {
 		return nil, fmt.Errorf("store: list memories failed: %w", err)
 	}
-	defer rows.Close()
+	return s.decodeRows(userID, rows)
+}
 
-	result := make([]Memory, 0)
-	for rows.Next() {
-		var (
-			id        int64
-			category  string
-			ct        []byte
-			nonce     []byte
-			createdAt time.Time
-			updatedAt time.Time
-		)
-		if err := rows.Scan(&id, &category, &ct, &nonce, &createdAt, &updatedAt); err != nil {
-			return nil, fmt.Errorf("store: scan memory row failed: %w", err)
+func (s *PostgresStore) decodeRows(userID string, rows [][][]byte) ([]Memory, error) {
+	result := make([]Memory, 0, len(rows))
+	for _, r := range rows {
+		if len(r) < 6 {
+			return nil, errors.New("store: unexpected column count")
+		}
+		id, err := strconv.ParseInt(string(r[0]), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("store: parse id failed: %w", err)
+		}
+		category := string(r[1])
+		ct, err := pgwire.DecodeBytea(r[2])
+		if err != nil {
+			return nil, fmt.Errorf("store: decode ciphertext failed: %w", err)
+		}
+		nonce, err := pgwire.DecodeBytea(r[3])
+		if err != nil {
+			return nil, fmt.Errorf("store: decode nonce failed: %w", err)
+		}
+		createdAt, err := pgwire.ParseTimestamptz(r[4])
+		if err != nil {
+			return nil, err
+		}
+		updatedAt, err := pgwire.ParseTimestamptz(r[5])
+		if err != nil {
+			return nil, err
 		}
 		fact, err := s.cipher.Decrypt(userID, ct, nonce)
 		if err != nil {
@@ -265,9 +239,6 @@ LIMIT $2
 			UpdatedAt: updatedAt,
 		})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: iterate memories failed: %w", err)
-	}
 	return result, nil
 }
 
@@ -276,11 +247,11 @@ func (s *PostgresStore) DeleteUserMemories(ctx context.Context, userID string) (
 	if userID == "" {
 		return 0, errors.New("store: userID is required")
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM user_memories WHERE user_id = $1`, userID)
+	n, err := s.pool.Exec(ctx, `DELETE FROM user_memories WHERE user_id = $1`, userID)
 	if err != nil {
 		return 0, fmt.Errorf("store: delete user memories failed: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }
 
 // DeleteMemory deletes a single memory row only if it belongs to userID.
@@ -288,9 +259,9 @@ func (s *PostgresStore) DeleteMemory(ctx context.Context, userID string, memoryI
 	if userID == "" {
 		return 0, errors.New("store: userID is required")
 	}
-	tag, err := s.pool.Exec(ctx, `DELETE FROM user_memories WHERE id = $1 AND user_id = $2`, memoryID, userID)
+	n, err := s.pool.Exec(ctx, `DELETE FROM user_memories WHERE id = $1 AND user_id = $2`, memoryID, userID)
 	if err != nil {
 		return 0, fmt.Errorf("store: delete memory failed: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return n, nil
 }

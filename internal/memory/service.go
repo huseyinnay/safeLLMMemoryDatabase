@@ -201,6 +201,20 @@ func (s *Service) enqueueExtraction(userID, userMessage string) {
 	}()
 }
 
+// TriggerExtract validates userID and message and schedules asynchronous background extraction.
+func (s *Service) TriggerExtract(userID, message string) error {
+	userID = strings.TrimSpace(userID)
+	if err := ValidateUserID(userID); err != nil {
+		return err
+	}
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return fmt.Errorf("%w: message is required", ErrInvalidInput)
+	}
+	s.enqueueExtraction(userID, message)
+	return nil
+}
+
 // ListMemories returns all decrypted memories belonging strictly to userID.
 func (s *Service) ListMemories(ctx context.Context, userID string, limit int) ([]store.Memory, error) {
 	if err := ValidateUserID(userID); err != nil {
