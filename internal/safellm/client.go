@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -93,9 +94,26 @@ func NewUnixClient(socketPath, token string, timeout time.Duration) (*UnixClient
 	}, nil
 }
 
-// LoadTokenFromFile reads a bearer token from a secret file (e.g., deploy/api.token).
+// LoadTokenFromFile reads a bearer token from an owner-only (0600/0400) secret file (e.g., deploy/api.token).
 func LoadTokenFromFile(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("safellm: resolve token file failed: %w", err)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("safellm: stat token file failed: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", errors.New("safellm: token file must be a regular file")
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("safellm: insecure permissions %#o on token file (must be 0600 or 0400)", st.Mode().Perm())
+	}
+	if st.Size() > 4096 {
+		return "", fmt.Errorf("safellm: token file unexpectedly large (%d bytes)", st.Size())
+	}
+	raw, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", fmt.Errorf("safellm: read token file failed: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -55,10 +56,27 @@ func New(key []byte) (*Cipher, error) {
 	}, nil
 }
 
-// LoadKeyFromFile reads a 256-bit key from a Docker secret file (supports 64-char hex,
-// standard/raw base64 encoding of 32 bytes, or raw 32 bytes).
+// LoadKeyFromFile reads a 256-bit key from an owner-only (0600/0400) secret file
+// (supports 64-char hex, standard/raw base64 encoding of 32 bytes, or raw 32 bytes).
 func LoadKeyFromFile(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: resolve key file failed: %w", err)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: stat key file failed: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("crypto: key file must be a regular file")
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("crypto: insecure permissions %#o on key file (must be 0600 or 0400)", st.Mode().Perm())
+	}
+	if st.Size() > 4096 {
+		return nil, fmt.Errorf("crypto: key file unexpectedly large (%d bytes)", st.Size())
+	}
+	raw, err := os.ReadFile(resolved)
 	if err != nil {
 		return nil, fmt.Errorf("crypto: read key file failed: %w", err)
 	}

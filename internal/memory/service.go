@@ -114,6 +114,12 @@ func (s *Service) Ask(ctx context.Context, req AskRequest) (*AskResponse, error)
 	if question == "" {
 		return nil, fmt.Errorf("%w: question is required", ErrInvalidInput)
 	}
+	if req.Temperature < 0 || req.Temperature > 2.0 {
+		return nil, fmt.Errorf("%w: temperature must be between 0.0 and 2.0", ErrInvalidInput)
+	}
+	if req.MaxTokens < 0 || req.MaxTokens > 4096 {
+		return nil, fmt.Errorf("%w: max_tokens must be between 0 and 4096", ErrInvalidInput)
+	}
 
 	topK := req.TopK
 	if topK <= 0 {

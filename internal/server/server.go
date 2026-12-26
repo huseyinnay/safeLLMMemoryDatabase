@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -63,8 +64,8 @@ func New(cfg Config) (*Server, error) {
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
-		// Disable internal net/http error logging so user prompts/memories never leak to stderr.
-		ErrorLog: nil,
+		// Truly discard internal net/http error logs so user prompts/memories never leak to stderr.
+		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	return s, nil
 }

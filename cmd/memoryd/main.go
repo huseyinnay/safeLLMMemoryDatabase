@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -20,10 +21,16 @@ import (
 )
 
 func main() {
+	// Capture optional fallback API token env var and immediately remove it from process env.
+	apiTokenEnv := strings.TrimSpace(os.Getenv("MEMORY_API_TOKEN"))
+	_ = os.Unsetenv("MEMORY_API_TOKEN")
+
 	// 1. Immediately lock down Go runtime (disable default HTTP transport, scrub env vars)
-	// and disable process core dumps / ptrace memory inspection.
+	// and fail-closed on process core dumps / ptrace / privilege escalation lock.
 	netguard.LockdownGoRuntime()
-	_ = netguard.LockdownProcessMemory()
+	if err := netguard.LockdownProcessMemory(); err != nil {
+		fatal("process memory lockdown failed: %v", err)
+	}
 
 	var (
 		listenAddr          = flag.String("listen", envOr("MEMORY_LISTEN", "unix:///run/memory-api/memory.sock"), "Local listen address (unix:///path.sock or 127.0.0.1:port)")
@@ -99,8 +106,8 @@ func main() {
 		if err != nil {
 			fatal("failed loading memory API token: %v", err)
 		}
-	} else if v := strings.TrimSpace(os.Getenv("MEMORY_API_TOKEN")); v != "" {
-		apiToken = v
+	} else if apiTokenEnv != "" {
+		apiToken = apiTokenEnv
 	}
 
 	// Connect to PostgreSQL with startup retry loop (handles container boot races cleanly)
@@ -174,7 +181,24 @@ func connectPostgresWithRetry(dsn string, c *crypto.Cipher, maxWait time.Duratio
 }
 
 func readSecretFile(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve secret file %q failed: %w", path, err)
+	}
+	st, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("stat secret file %q failed: %w", path, err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("secret file %q must be a regular file", path)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("insecure permissions %#o on secret file %q (must be 0600 or 0400)", st.Mode().Perm(), path)
+	}
+	if st.Size() > 4096 {
+		return "", fmt.Errorf("secret file %q unexpectedly large (%d bytes)", path, st.Size())
+	}
+	raw, err := os.ReadFile(resolved)
 	if err != nil {
 		return "", err
 	}

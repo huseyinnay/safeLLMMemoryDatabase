@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -83,5 +85,26 @@ func TestParseKeyFormats(t *testing.T) {
 	}
 	if _, err := ParseKey([]byte("too-short")); err == nil {
 		t.Fatal("expected invalid key to fail")
+	}
+}
+
+func TestLoadKeyFromFilePermissions(t *testing.T) {
+	dir := t.TempDir()
+	hexKey := []byte(hex.EncodeToString(testKey(t)) + "\n")
+
+	insecurePath := filepath.Join(dir, "insecure.key")
+	if err := os.WriteFile(insecurePath, hexKey, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadKeyFromFile(insecurePath); err == nil {
+		t.Fatal("expected 0644 key file to be rejected")
+	}
+
+	securePath := filepath.Join(dir, "secure.key")
+	if err := os.WriteFile(securePath, hexKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadKeyFromFile(securePath); err != nil {
+		t.Fatalf("expected 0600 key file to succeed, got: %v", err)
 	}
 }

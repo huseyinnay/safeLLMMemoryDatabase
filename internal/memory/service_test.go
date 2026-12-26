@@ -221,4 +221,12 @@ func TestAskBackgroundExtractionAndUserIsolation(t *testing.T) {
 	if !sawIzmir || sawIstanbul {
 		t.Fatalf("expected İzmir to replace İstanbul, got: %+v", updatedMems)
 	}
+
+	// Out-of-bounds temperature / max_tokens must be rejected
+	if _, err := svc.Ask(ctx, AskRequest{UserID: "alice", Question: "Test", Temperature: 5.0}); err == nil {
+		t.Fatal("expected temperature=5.0 to be rejected")
+	}
+	if _, err := svc.Ask(ctx, AskRequest{UserID: "alice", Question: "Test", MaxTokens: 99999}); err == nil {
+		t.Fatal("expected max_tokens=99999 to be rejected")
+	}
 }
