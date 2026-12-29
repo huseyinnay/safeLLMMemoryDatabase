@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SECRETS_DIR="$ROOT_DIR/secrets"
-SAFELLM_DIR="/home/admin/Masaüstü/safeLLm"
+export SAFELLM_DIR="${SAFELLM_DIR:-$(cd "$ROOT_DIR/../safeLLm" && pwd)}"
 SAFELLM_TOKEN="$SAFELLM_DIR/deploy/api.token"
 
 if [ ! -f "$SAFELLM_TOKEN" ]; then

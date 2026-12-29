@@ -1,6 +1,6 @@
 # safeLLMMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Kalıcı Kişi Hafızası Servisi
 
-`safeLLMMemoryDatabase`, yerel `safeLLm` servisi (`/home/admin/Masaüstü/safeLLm/run/api/api.sock`) ile çalışan, kullanıcı bazlı izole ve **AES-256-GCM** şifreli kalıcı kişi hafızası (`user_memories`) sunan sıfır-dış-ağ Go servisidir.
+`safeLLMMemoryDatabase`, yerel `safeLLm` servisi (`../safeLLm/run/api/api.sock`) ile çalışan, kullanıcı bazlı izole ve **AES-256-GCM** şifreli kalıcı kişi hafızası (`user_memories`) sunan sıfır-dış-ağ Go servisidir.
 
 > Not: Bu servis yalnızca **kalıcı kişi hafızası** (`user_memories`) katmanını içerir; sohbet geçmişi ayrı bir servis/klasörde yönetilecektir.
 

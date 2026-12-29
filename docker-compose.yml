@@ -1,7 +1,7 @@
 # safeLLMMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Hafıza Servisi + PostgreSQL/pgvector
 # - Tüm konteynerler yalnızca `internal: true` (dış ağa kapalı, default route yok) ağda çalışır.
 # - Hosta hiçbir TCP portu açılmaz (ne PostgreSQL ne Go servisi).
-# - Go servisi safeLLm'e Unix Domain Socket (/home/admin/Masaüstü/safeLLm/run/api/api.sock) üzerinden bağlanır.
+# - Go servisi safeLLm'e Unix Domain Socket (${SAFELLM_DIR:-../safeLLm}/run/api/api.sock) üzerinden bağlanır.
 # - Dış istemciler Go servisine ./run/api/memory.sock üzerinden (Bearer token ile) erişir.
 #
 # Başlatmak için:
@@ -66,7 +66,7 @@ services:
       - memory_api_token
       - safellm_api_token
     volumes:
-      - /home/admin/Masaüstü/safeLLm/run/api:/run/safellm-api
+      - ${SAFELLM_DIR:-../safeLLm}/run/api:/run/safellm-api
       - ./run/api:/run/memory-api
     command:
       - --listen=unix:///run/memory-api/memory.sock
@@ -90,7 +90,7 @@ secrets:
   memory_api_token:
     file: ./secrets/memory_api.token
   safellm_api_token:
-    file: /home/admin/Masaüstü/safeLLm/deploy/api.token
+    file: ${SAFELLM_DIR:-../safeLLm}/deploy/api.token
 
 networks:
   memory_internal:
