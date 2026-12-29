@@ -34,7 +34,7 @@ type AskResponse struct {
 	Usage        safellm.Usage `json:"usage,omitempty"`
 }
 
-// Service coordinates user-isolated memory retrieval, LLM Q&A via safeLLm,
+// Service coordinates user-isolated memory retrieval, LLM Q&A via safeLLMEngine,
 // and asynchronous background extraction of new personal facts.
 type Service struct {
 	store             store.Store
@@ -60,7 +60,7 @@ func NewService(cfg Config) (*Service, error) {
 		return nil, errors.New("memory: store is required")
 	}
 	if cfg.LLM == nil {
-		return nil, errors.New("memory: safeLLm client is required")
+		return nil, errors.New("memory: safeLLMEngine client is required")
 	}
 	if cfg.DefaultTopK <= 0 {
 		cfg.DefaultTopK = 8
@@ -99,7 +99,7 @@ func ValidateUserID(id string) error {
 	return nil
 }
 
-// Ask retrieves memories strictly belonging to req.UserID, queries safeLLm with memory context,
+// Ask retrieves memories strictly belonging to req.UserID, queries safeLLMEngine with memory context,
 // and triggers asynchronous background extraction to persist any newly stated user facts.
 func (s *Service) Ask(ctx context.Context, req AskRequest) (*AskResponse, error) {
 	userID := strings.TrimSpace(req.UserID)
@@ -318,7 +318,7 @@ func (s *Service) PingStore(ctx context.Context) error {
 	return s.store.Ping(ctx)
 }
 
-// PingLLM checks safeLLm health.
+// PingLLM checks safeLLMEngine health.
 func (s *Service) PingLLM(ctx context.Context) error {
 	return s.llm.Health(ctx)
 }

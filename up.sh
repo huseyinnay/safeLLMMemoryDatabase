@@ -3,12 +3,12 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SECRETS_DIR="$ROOT_DIR/secrets"
-export SAFELLM_DIR="${SAFELLM_DIR:-$(cd "$ROOT_DIR/../safeLLm" && pwd)}"
+export SAFELLM_DIR="${SAFELLM_DIR:-$(cd "$ROOT_DIR/../safeLLMEngine" && pwd)}"
 SAFELLM_TOKEN="$SAFELLM_DIR/deploy/api.token"
 
 if [ ! -f "$SAFELLM_TOKEN" ]; then
-  echo "[safeLLMMemory] HATA: safeLLm API token bulunamadı: $SAFELLM_TOKEN" >&2
-  echo "[safeLLMMemory] Önce safeLLm servisini başlatın (./deploy/up.sh)." >&2
+  echo "[safeLLMMemory] HATA: safeLLMEngine API token bulunamadı: $SAFELLM_TOKEN" >&2
+  echo "[safeLLMMemory] Önce safeLLMEngine servisini başlatın (./deploy/up.sh)." >&2
   exit 1
 fi
 

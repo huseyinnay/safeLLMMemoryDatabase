@@ -1,13 +1,13 @@
 # safeLLMMemoryDatabase — Sıfır-Dış-Ağ (Zero-Egress) Kalıcı Kişi Hafızası Servisi
 
-`safeLLMMemoryDatabase`, yerel `safeLLm` servisi (`../safeLLm/run/api/api.sock`) ile çalışan, kullanıcı bazlı izole ve **AES-256-GCM** şifreli kalıcı kişi hafızası (`user_memories`) sunan sıfır-dış-ağ Go servisidir.
+`safeLLMMemoryDatabase`, yerel `safeLLMEngine` servisi (`../safeLLMEngine/run/api/api.sock`) ile çalışan, kullanıcı bazlı izole ve **AES-256-GCM** şifreli kalıcı kişi hafızası (`user_memories`) sunan sıfır-dış-ağ Go servisidir.
 
 > Not: Bu servis yalnızca **kalıcı kişi hafızası** (`user_memories`) katmanını içerir; sohbet geçmişi ayrı bir servis/klasörde yönetilecektir.
 
 ## Güvenlik ve Gizlilik Mimarisi
 
 1. **Sıfır-Dış-Ağ (`internal: true`)**: Hem `postgres` (`pgvector/pgvector:pg17`) hem `memory-service` (`FROM scratch`) yalnızca `internal: true` Docker köprü ağında çalışır; dış internete yönlendirme (default route) yoktur ve hosta hiçbir TCP portu açılmaz.
-2. **Docker Secrets**: PostgreSQL parolası (`db_password`), AES-256-GCM anahtarı (`memory_enc_key`), hafıza API token'ı (`memory_api_token`) ve `safeLLm` token'ı (`safellm_api_token`) dosya tabanlı Docker Secrets (`/run/secrets/...`) üzerinden okunur.
+2. **Docker Secrets**: PostgreSQL parolası (`db_password`), AES-256-GCM anahtarı (`memory_enc_key`), hafıza API token'ı (`memory_api_token`) ve `safeLLMEngine` token'ı (`safellm_api_token`) dosya tabanlı Docker Secrets (`/run/secrets/...`) üzerinden okunur.
 3. **AES-256-GCM + Kriptografik Kullanıcı İzolasyonu**:
    - Veritabanında açık metin (plaintext) kullanıcı bilgisi asla saklanmaz.
    - Her hafıza kaydı rastgele 96-bit nonce ile şifrelenir ve **`user_id` değeri AAD (Additional Authenticated Data)** olarak bağlanır; bir kaydın başka bir `user_id` ile çözülmesi kriptografik olarak imkansızdır.
@@ -18,7 +18,7 @@
 
 ## Başlatma
 
-Önce `safeLLm` servisinin çalıştığından emin olun, ardından:
+Önce `safeLLMEngine` servisinin çalıştığından emin olun, ardından:
 
 ```bash
 chmod +x ./up.sh

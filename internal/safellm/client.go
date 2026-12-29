@@ -17,13 +17,13 @@ import (
 	"safellm-memory/internal/crypto"
 )
 
-// Message represents an OpenAI-compatible chat message sent to safeLLm.
+// Message represents an OpenAI-compatible chat message sent to safeLLMEngine.
 type Message struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 
-// ChatRequest is sent to safeLLm's /v1/chat/completions endpoint.
+// ChatRequest is sent to safeLLMEngine's /v1/chat/completions endpoint.
 type ChatRequest struct {
 	Messages    []Message `json:"messages"`
 	Temperature float64   `json:"temperature,omitempty"`
@@ -31,27 +31,27 @@ type ChatRequest struct {
 	Stream      bool      `json:"stream"`
 }
 
-// Usage holds token accounting returned by safeLLm / llama-server.
+// Usage holds token accounting returned by safeLLMEngine / llama-server.
 type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
 }
 
-// ChatResponse is the parsed response from safeLLm's /v1/chat/completions endpoint.
+// ChatResponse is the parsed response from safeLLMEngine's /v1/chat/completions endpoint.
 type ChatResponse struct {
 	Model   string
 	Content string
 	Usage   Usage
 }
 
-// Client abstracts communication with the local safeLLm inference gateway.
+// Client abstracts communication with the local safeLLMEngine inference gateway.
 type Client interface {
 	Health(ctx context.Context) error
 	Chat(ctx context.Context, req ChatRequest) (*ChatResponse, error)
 }
 
-// UnixClient communicates with safeLLm exclusively over an AF_UNIX socket.
+// UnixClient communicates with safeLLMEngine exclusively over an AF_UNIX socket.
 // It uses a dedicated http.Transport that cannot dial TCP/UDP or resolve DNS.
 type UnixClient struct {
 	socketPath string
@@ -59,7 +59,7 @@ type UnixClient struct {
 	httpClient *http.Client
 }
 
-// NewUnixClient creates a safeLLm client bound strictly to socketPath.
+// NewUnixClient creates a safeLLMEngine client bound strictly to socketPath.
 func NewUnixClient(socketPath, token string, timeout time.Duration) (*UnixClient, error) {
 	socketPath = strings.TrimSpace(socketPath)
 	if socketPath == "" {
@@ -125,7 +125,7 @@ func LoadTokenFromFile(path string) (string, error) {
 	return tok, nil
 }
 
-// Health pings safeLLm's /v1/health endpoint over the Unix socket.
+// Health pings safeLLMEngine's /v1/health endpoint over the Unix socket.
 func (c *UnixClient) Health(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://safellm.internal/v1/health", nil)
 	if err != nil {
@@ -157,7 +157,7 @@ type rawChatResponse struct {
 	Usage Usage `json:"usage"`
 }
 
-// Chat sends a non-streaming chat completion request to safeLLm over the Unix socket.
+// Chat sends a non-streaming chat completion request to safeLLMEngine over the Unix socket.
 func (c *UnixClient) Chat(ctx context.Context, chatReq ChatRequest) (*ChatResponse, error) {
 	chatReq.Stream = false
 	body, err := json.Marshal(chatReq)

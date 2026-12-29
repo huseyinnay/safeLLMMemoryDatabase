@@ -62,7 +62,7 @@ var ignoredFacts = map[string]bool{
 	"hi":      true,
 }
 
-// ExtractFacts asks safeLLm to extract durable personal facts from the user's message,
+// ExtractFacts asks safeLLMEngine to extract durable personal facts from the user's message,
 // optionally identifying existing memory IDs that are superseded by conflicting updates.
 func ExtractFacts(ctx context.Context, llm safellm.Client, userMessage string, existing []store.Memory) ([]ExtractedFact, error) {
 	var userPrompt strings.Builder
