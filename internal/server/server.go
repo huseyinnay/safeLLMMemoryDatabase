@@ -57,6 +57,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /v1/health", s.withGuards(s.handleHealth))
 	mux.HandleFunc("POST /v1/ask", s.withGuards(s.handleAsk))
 	mux.HandleFunc("GET /v1/users/{id}/memories", s.withGuards(s.handleListMemories))
+	mux.HandleFunc("POST /v1/users/{id}/memories/search", s.withGuards(s.handleSearchMemories))
 	mux.HandleFunc("POST /v1/users/{id}/extract", s.withGuards(s.handleExtract))
 	mux.HandleFunc("DELETE /v1/users/{id}/memories", s.withGuards(s.handleDeleteUserMemories))
 	mux.HandleFunc("DELETE /v1/users/{id}/memories/{memory_id}", s.withGuards(s.handleDeleteMemory))
@@ -255,6 +256,47 @@ func (s *Server) handleListMemories(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSONError(w, http.StatusInternalServerError, "failed retrieving user memories")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user_id":  userID,
+		"count":    len(items),
+		"memories": items,
+	})
+}
+
+func (s *Server) handleSearchMemories(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("id")
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxRequestSize)
+	defer r.Body.Close()
+
+	payload, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "request payload invalid or exceeds size limit")
+		return
+	}
+	defer crypto.Wipe(payload)
+
+	var body struct {
+		Query string `json:"query"`
+		TopK  int    `json:"top_k"`
+	}
+	if err := json.Unmarshal(payload, &body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "request body must be valid JSON")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	items, err := s.cfg.Service.SearchMemories(ctx, userID, body.Query, body.TopK)
+	if err != nil {
+		if errors.Is(err, memory.ErrInvalidInput) {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "failed searching user memories")
 		return
 	}
 

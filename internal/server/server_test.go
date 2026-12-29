@@ -159,4 +159,34 @@ func TestHTTPEndpointsAndAuth(t *testing.T) {
 	if len(mems) != 1 {
 		t.Fatalf("expected 1 memory after /extract, got %d", len(mems))
 	}
+
+	// 6. POST /v1/users/user1/memories/search (pgvector similarity search for chat-service)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/users/user1/memories/search",
+		bytes.NewBufferString(`{"query":"Hangi şehirde yaşıyorum?","top_k":5}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST memories/search expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var searchResp struct {
+		Count int `json:"count"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchResp); err != nil || searchResp.Count != 1 {
+		t.Fatalf("expected search count=1, got %d (err=%v)", searchResp.Count, err)
+	}
+
+	// Cross-user isolation on search: user2 MUST see 0 memories
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/users/user2/memories/search",
+		bytes.NewBufferString(`{"query":"Ankara","top_k":5}`))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST user2 memories/search expected 200, got %d", rec.Code)
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &searchResp)
+	if searchResp.Count != 0 {
+		t.Fatalf("expected 0 memories for user2, got %d", searchResp.Count)
+	}
 }

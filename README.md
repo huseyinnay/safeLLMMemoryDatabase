@@ -55,6 +55,15 @@ curl --unix-socket ./run/api/memory.sock \
   http://localhost/v1/users/ali/memories
 ```
 
+### 3b. `pgvector` ile Sorguya En Yakın Hafızaları Arama (`POST /v1/users/{id}/memories/search`)
+```bash
+curl --unix-socket ./run/api/memory.sock \
+  -H "Authorization: Bearer $(cat ./secrets/memory_api.token)" \
+  -H "Content-Type: application/json" \
+  http://localhost/v1/users/ali/memories/search \
+  -d '{"query":"Sabah kahve mi çay mı severim?","top_k":5}'
+```
+
 ### 4. Kullanıcının Tüm Hafızasını Silme (`DELETE /v1/users/{id}/memories`)
 ```bash
 curl -X DELETE --unix-socket ./run/api/memory.sock \

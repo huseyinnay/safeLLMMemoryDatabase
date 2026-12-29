@@ -223,6 +223,77 @@ func (s *Service) ListMemories(ctx context.Context, userID string, limit int) ([
 	return s.store.ListMemories(ctx, userID, limit)
 }
 
+// SearchMemories retrieves up to topK decrypted memories strictly belonging to userID,
+// combining pgvector cosine similarity matches for query with core 'profile' identity facts
+// (deduplicated by memory ID and capped strictly at topK).
+func (s *Service) SearchMemories(ctx context.Context, userID, query string, topK int) ([]store.Memory, error) {
+	userID = strings.TrimSpace(userID)
+	if err := ValidateUserID(userID); err != nil {
+		return nil, err
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, fmt.Errorf("%w: query is required", ErrInvalidInput)
+	}
+	if runes := []rune(query); len(runes) > 4096 {
+		query = string(runes[:4096])
+	}
+	if topK <= 0 {
+		topK = s.defaultTopK
+	}
+	if topK > 50 {
+		topK = 50
+	}
+
+	vecMatches, err := s.store.SearchMemories(ctx, userID, query, topK)
+	if err != nil {
+		return nil, err
+	}
+
+	// Reserve up to min(3, topK/3) slots for core 'profile' identity facts if not already matched,
+	// so the assistant retains user identity while surfacing topic-relevant memories via pgvector.
+	maxPinnedProfile := topK / 3
+	if maxPinnedProfile > 3 {
+		maxPinnedProfile = 3
+	}
+	if maxPinnedProfile <= 0 || len(vecMatches) == 0 {
+		return vecMatches, nil
+	}
+
+	recent, err := s.store.ListMemories(ctx, userID, 40)
+	if err != nil || len(recent) == 0 {
+		return vecMatches, nil
+	}
+
+	seen := make(map[int64]bool, len(vecMatches))
+	for _, m := range vecMatches {
+		seen[m.ID] = true
+	}
+
+	var pinned []store.Memory
+	for _, m := range recent {
+		if m.Category == "profile" && !seen[m.ID] {
+			pinned = append(pinned, m)
+			seen[m.ID] = true
+			if len(pinned) >= maxPinnedProfile {
+				break
+			}
+		}
+	}
+	if len(pinned) == 0 {
+		return vecMatches, nil
+	}
+
+	keepVec := topK - len(pinned)
+	if keepVec < len(vecMatches) {
+		vecMatches = vecMatches[:keepVec]
+	}
+	out := make([]store.Memory, 0, len(pinned)+len(vecMatches))
+	out = append(out, pinned...)
+	out = append(out, vecMatches...)
+	return out, nil
+}
+
 // DeleteUserMemories permanently removes all memories for userID.
 func (s *Service) DeleteUserMemories(ctx context.Context, userID string) (int64, error) {
 	if err := ValidateUserID(userID); err != nil {

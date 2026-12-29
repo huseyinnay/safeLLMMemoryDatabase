@@ -229,4 +229,16 @@ func TestAskBackgroundExtractionAndUserIsolation(t *testing.T) {
 	if _, err := svc.Ask(ctx, AskRequest{UserID: "alice", Question: "Test", MaxTokens: 99999}); err == nil {
 		t.Fatal("expected max_tokens=99999 to be rejected")
 	}
+
+	// SearchMemories validation & deduplication check
+	if _, err := svc.SearchMemories(ctx, "alice", "   ", 5); err == nil {
+		t.Fatal("expected empty query to be rejected")
+	}
+	if _, err := svc.SearchMemories(ctx, "../evil", "kahve", 5); err == nil {
+		t.Fatal("expected path-traversal user_id to be rejected")
+	}
+	found, err := svc.SearchMemories(ctx, "alice", "İzmir", 2)
+	if err != nil || len(found) != 2 {
+		t.Fatalf("expected SearchMemories topK=2 to return 2 deduplicated items, got %d (err=%v)", len(found), err)
+	}
 }
